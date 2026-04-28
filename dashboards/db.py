@@ -71,13 +71,11 @@ KENGERI_LAKE_BOUNDARY = [
     {"lat": 12.9183159, "lon": 77.4906387},
 ]
 
-# ── Predefined hotspot zones (expanded — 5 zones for richer data) ────────────
+# ── Predefined hotspot zones (tuned — ~15-20% hotspot rate) ──────────────────
 HOTSPOT_ZONES = [
-    {"lat": 12.9165, "lon": 77.4885, "radius": 0.0005, "severity": 1.0},   # Sewage inlet zone
-    {"lat": 12.9178, "lon": 77.4898, "radius": 0.0004, "severity": 0.85},  # Industrial runoff
-    {"lat": 12.9155, "lon": 77.4875, "radius": 0.0004, "severity": 0.7},   # Stagnant corner
-    {"lat": 12.9172, "lon": 77.4870, "radius": 0.0003, "severity": 0.6},   # Organic decay
-    {"lat": 12.9145, "lon": 77.4863, "radius": 0.0003, "severity": 0.5},   # Waste dump edge
+    {"lat": 12.9165, "lon": 77.4885, "radius": 0.00025, "severity": 0.8},  # Sewage inlet zone
+    {"lat": 12.9178, "lon": 77.4898, "radius": 0.00025, "severity": 0.7},  # Industrial runoff
+    {"lat": 12.9145, "lon": 77.4863, "radius": 0.0002, "severity": 0.5},   # Waste dump edge
 ]
 
 # ── Sensor thresholds ────────────────────────────────────────────────────────
@@ -212,16 +210,16 @@ def generate_sensor_values(point, index, total_points):
         "gasCH4":     80.0 * progress,
     }
 
-    # ── Hotspot pollution overlay (gradient-based) ───────────────────────
+    # ── Hotspot pollution overlay (gradient-based, toned down) ────────────
     pollution = {
-        "ph":        -2.5 * influence,         # pH drops near hotspots
-        "turbidity":  45.0 * influence,        # turbidity spikes
-        "tds":        700.0 * influence,        # TDS spikes
-        "watertemp":  10.0 * influence,        # warm water discharge
-        "ambitemp":   8.0 * influence,
-        "humidity":   25.0 * influence,
-        "gasCO":      35.0 * influence,        # gas emissions
-        "gasCH4":     4500.0 * influence,
+        "ph":        -1.8 * influence,         # pH drops near hotspots
+        "turbidity":  30.0 * influence,        # turbidity spikes
+        "tds":        400.0 * influence,        # TDS spikes
+        "watertemp":  7.0 * influence,         # warm water discharge
+        "ambitemp":   5.0 * influence,
+        "humidity":   15.0 * influence,
+        "gasCO":      15.0 * influence,        # gas emissions
+        "gasCH4":     1500.0 * influence,
     }
 
     # ── Noise (normal distribution) ──────────────────────────────────────
@@ -236,23 +234,23 @@ def generate_sensor_values(point, index, total_points):
         "gasCH4":    random.gauss(0, 50),
     }
 
-    # ── Random spikes (~4% chance per reading) ───────────────────────────
+    # ── Random spikes (~1.5% chance per reading) ──────────────────────────
     spike = {}
     for key in base:
         spike[key] = 0.0
 
-    if random.random() < 0.04:
+    if random.random() < 0.015:
         # Pick a random sensor to spike
         spike_sensor = random.choice(list(base.keys()))
         spike_magnitudes = {
-            "ph":       random.choice([-1.8, -1.5, 1.5, 1.8]),
-            "turbidity": random.uniform(20, 40),
-            "tds":       random.uniform(200, 500),
-            "watertemp": random.uniform(5, 10),
-            "ambitemp":  random.uniform(5, 8),
-            "humidity":  random.uniform(15, 25),
-            "gasCO":     random.uniform(8, 25),
-            "gasCH4":    random.uniform(500, 2000),
+            "ph":       random.choice([-1.2, -1.0, 1.0, 1.2]),
+            "turbidity": random.uniform(15, 28),
+            "tds":       random.uniform(150, 300),
+            "watertemp": random.uniform(4, 7),
+            "ambitemp":  random.uniform(4, 6),
+            "humidity":  random.uniform(10, 18),
+            "gasCO":     random.uniform(5, 12),
+            "gasCH4":    random.uniform(300, 800),
         }
         spike[spike_sensor] = spike_magnitudes[spike_sensor]
 

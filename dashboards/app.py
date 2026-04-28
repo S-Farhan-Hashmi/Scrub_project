@@ -189,18 +189,15 @@ st.markdown(f"""
 # ═══════════════════════════════════════════════════════════════════════════════
 tabs = st.tabs(["🗺️ Live Map", "📈 Sensors", "🧪 WQI Analysis", "🔬 Advanced", "🚨 Alerts"])
 
-# ── TAB 1: LIVE MAP (single render — no duplicate) ──────────────────────────
+# ── TAB 1: LIVE MAP ──────────────────────────────────────────────────────────
 with tabs[0]:
-    show_coverage = st.checkbox("Show Coverage Grid", value=False)
+    show_coverage = st.checkbox("Show Coverage Grid", value=False, key="cov_grid")
     m = create_live_heatmap(df, centroid=centroid, show_path=True,
                             show_coverage=show_coverage, coverage_data=coverage)
 
     map_col1, map_col2 = st.columns([3, 1])
     with map_col1:
-        # Use a container to render map only once
-        map_html = m._repr_html_()
-        st.components.v1.html(map_html, height=540, scrolling=False)
-
+        st_folium(m, height=520, use_container_width=True, key="main_map", returned_objects=[])
     with map_col2:
         st.markdown(f"""
         <div class="glass-panel" style="margin-bottom:12px;">
