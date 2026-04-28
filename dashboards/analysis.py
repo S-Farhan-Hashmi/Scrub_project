@@ -1,11 +1,11 @@
 """
 analysis.py — All 7 analytical computations for the SCRUB dashboard.
-1. Water Quality Index (WQI)
+1. Water Quality Index (WQI)  — OVERALL running average (not per-point)
 2. Anomaly Detection (threshold-based)
 3. Pollution Source Triangulation
 4. Sensor Correlation (Pearson)
 5. Spatial Coverage
-6. Time Series Analysis
+6. Time Series Analysis — improved spike detection
 7. Remediation Effectiveness
 """
 
@@ -15,11 +15,11 @@ from db import WQI_STANDARDS, THRESHOLDS
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# 1. WATER QUALITY INDEX (WQI)
+# 1. WATER QUALITY INDEX (WQI) — per-row AND overall
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def compute_wqi_row(row):
-    """Compute WQI for a single data row."""
+    """Compute WQI for a single data row (used for per-point heatmap)."""
     wn_list = []
     qn_list = []
 
@@ -28,13 +28,12 @@ def compute_wqi_row(row):
         ideal = std["ideal"]
         standard = std["standard"]
 
-        # Avoid division by zero
         denom = standard - ideal
         if abs(denom) < 1e-9:
             continue
 
         qn = ((actual - ideal) / denom) * 100
-        qn = max(0, min(qn, 300))  # clamp
+        qn = max(0, min(qn, 300))
         wn = 1.0 / standard
 
         wn_list.append(wn)
@@ -44,14 +43,62 @@ def compute_wqi_row(row):
         return 100.0
 
     wqi = sum(w * q for w, q in zip(wn_list, qn_list)) / sum(wn_list)
-    # Invert: lower actual pollutant values → higher WQI score
     wqi_score = max(0, 100 - wqi)
     return round(wqi_score, 2)
 
 
 def compute_wqi_series(df):
-    """Compute WQI for the entire DataFrame. Returns a Series."""
+    """Compute per-row WQI for the entire DataFrame. Returns a Series."""
     return df.apply(compute_wqi_row, axis=1)
+
+
+def compute_overall_wqi(df):
+    """
+    Compute a single OVERALL WQI for the entire lake based on
+    MEDIAN sensor values across ALL readings collected so far.
+    Median is used instead of mean because it is robust to extreme
+    hotspot outliers — it represents the 'typical' water quality.
+    """
+    if df.empty:
+        return 100.0
+
+    wn_list = []
+    qn_list = []
+
+    for sensor, std in WQI_STANDARDS.items():
+        actual = df[sensor].median()  # median — robust to hotspot outliers
+        ideal = std["ideal"]
+        standard = std["standard"]
+
+        denom = standard - ideal
+        if abs(denom) < 1e-9:
+            continue
+
+        qn = ((actual - ideal) / denom) * 100
+        qn = max(0, min(qn, 100))  # cap at 100 for overall
+        wn = 1.0 / standard
+
+        wn_list.append(wn)
+        qn_list.append(qn)
+
+    if not wn_list:
+        return 100.0
+
+    wqi = sum(w * q for w, q in zip(wn_list, qn_list)) / sum(wn_list)
+    wqi_score = max(0, 100 - wqi)
+    return round(wqi_score, 2)
+
+
+def compute_running_overall_wqi(df, window=50):
+    """
+    Compute a RUNNING overall WQI — cumulative average up to each point.
+    This shows how the overall lake WQI changes as more area is scanned.
+    """
+    running = []
+    for i in range(1, len(df) + 1):
+        chunk = df.iloc[:i]
+        running.append(compute_overall_wqi(chunk))
+    return pd.Series(running, index=df.index)
 
 
 def wqi_category(score):
@@ -130,7 +177,6 @@ def compute_pollution_centroid(df, wqi_series=None):
 
     if wqi_series is not None:
         hotspot_wqi = wqi_series.loc[hotspots.index]
-        # Weight = inverse of WQI (poor quality → high weight)
         weights = 1.0 / (hotspot_wqi + 1e-6)
     else:
         weights = pd.Series(1.0, index=hotspots.index)
@@ -139,17 +185,16 @@ def compute_pollution_centroid(df, wqi_series=None):
     centroid_lat = (hotspots["latitude"] * weights).sum() / total_weight
     centroid_lon = (hotspots["longitude"] * weights).sum() / total_weight
 
-    # Compute average distance from centroid for radius
     distances = np.sqrt(
         (hotspots["latitude"] - centroid_lat) ** 2 +
         (hotspots["longitude"] - centroid_lon) ** 2
     )
-    avg_radius = distances.mean() * 111000  # Convert degrees to meters (approx)
+    avg_radius = distances.mean() * 111000
 
     return {
         "lat": centroid_lat,
         "lon": centroid_lon,
-        "radius_m": max(avg_radius, 20),  # minimum 20m radius
+        "radius_m": max(avg_radius, 20),
     }
 
 
@@ -183,12 +228,10 @@ def compute_spatial_coverage(df, grid_size=0.0002):
     min_lat, max_lat = min(lats), max(lats)
     min_lon, max_lon = min(lons), max(lons)
 
-    # Total possible cells in the bounding box
     n_lat_cells = int(np.ceil((max_lat - min_lat) / grid_size))
     n_lon_cells = int(np.ceil((max_lon - min_lon) / grid_size))
     total_cells = n_lat_cells * n_lon_cells
 
-    # Assign each reading to a cell
     df_temp = df.copy()
     df_temp["cell_lat"] = ((df_temp["latitude"] - min_lat) / grid_size).astype(int)
     df_temp["cell_lon"] = ((df_temp["longitude"] - min_lon) / grid_size).astype(int)
@@ -197,7 +240,6 @@ def compute_spatial_coverage(df, grid_size=0.0002):
     visited_cells = df_temp["cell_id"].nunique()
     coverage_pct = round((visited_cells / total_cells) * 100, 1) if total_cells > 0 else 0
 
-    # Cell-level data for heatmap
     cell_counts = df_temp.groupby(["cell_lat", "cell_lon"]).agg(
         count=("timestamp", "count"),
         avg_lat=("latitude", "mean"),
@@ -216,20 +258,22 @@ def compute_spatial_coverage(df, grid_size=0.0002):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# 6. TIME SERIES ANALYSIS
+# 6. TIME SERIES ANALYSIS — improved spike detection
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def analyze_time_series(df, sensor_col, window=10):
     """
     Analyse a time-series column for trend, spikes, and periodicity.
-    Returns dict with trend_label, spike_indices, rolling_mean.
+    Uses LOCAL z-score (rolling window) to detect spikes relative to
+    recent readings, which works much better with gradient data.
     """
     vals = df[sensor_col].values
     n = len(vals)
 
-    # Rolling mean
+    # Rolling mean and std
     s = pd.Series(vals)
-    rolling = s.rolling(window=window, min_periods=1).mean()
+    rolling_mean = s.rolling(window=window, min_periods=1).mean()
+    rolling_std = s.rolling(window=window, min_periods=1).std().fillna(0)
 
     # Overall trend (linear fit)
     x = np.arange(n)
@@ -245,17 +289,26 @@ def analyze_time_series(df, sensor_col, window=10):
     else:
         trend_label = "Stable →"
 
-    # Spike detection (z-score based)
-    mean_val = np.mean(vals)
-    std_val = np.std(vals) + 1e-9
-    z_scores = np.abs((vals - mean_val) / std_val)
-    spike_mask = z_scores > 2.0
+    # Spike detection using LOCAL z-score (relative to rolling window)
+    # This catches sudden jumps even in data with gradual trends
+    local_z = np.abs(vals - rolling_mean.values) / (rolling_std.values + 1e-9)
+
+    # Also detect absolute threshold breaches as spikes
+    thresh = THRESHOLDS.get(sensor_col, {})
+    threshold_breach = np.zeros(n, dtype=bool)
+    if thresh.get("high") is not None:
+        threshold_breach |= (vals > thresh["high"])
+    if thresh.get("low") is not None:
+        threshold_breach |= (vals < thresh["low"])
+
+    # Combine: local z-score > 1.5 OR threshold breach
+    spike_mask = (local_z > 1.5) | threshold_breach
     spike_indices = np.where(spike_mask)[0].tolist()
 
     return {
         "trend_label":  trend_label,
         "slope":        round(slope, 6),
-        "rolling_mean": rolling.values,
+        "rolling_mean": rolling_mean.values,
         "spike_indices": spike_indices,
         "spike_count":  len(spike_indices),
     }
@@ -281,6 +334,7 @@ def compute_remediation_effectiveness(df, wqi_series, n_segments=5):
             break
         seg_wqi = wqi_series.iloc[start:end]
         seg_df = df.iloc[start:end]
+        seg_hotspots = seg_df["hotspot"].sum()
         segments.append({
             "segment":    i + 1,
             "time_start": seg_df["timestamp"].iloc[0],
@@ -289,9 +343,9 @@ def compute_remediation_effectiveness(df, wqi_series, n_segments=5):
             "min_wqi":    round(seg_wqi.min(), 2),
             "max_wqi":    round(seg_wqi.max(), 2),
             "readings":   len(seg_df),
+            "hotspots":   int(seg_hotspots),
         })
 
-    # Compute improvement % between first and last segment
     if len(segments) >= 2:
         first_wqi = segments[0]["avg_wqi"]
         last_wqi = segments[-1]["avg_wqi"]

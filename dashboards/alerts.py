@@ -1,6 +1,7 @@
 """
 alerts.py — Real-time alert system for SCRUB dashboard.
-Monitors sensor readings against thresholds and generates alerts.
+Monitors ALL sensor readings against thresholds and generates alerts.
+UPGRADED: Checks all 8 sensors, better severity classification.
 """
 
 import pandas as pd
@@ -15,24 +16,20 @@ ALERT_LEVELS = {
 }
 
 
-def generate_alerts(df, max_alerts=50):
+def generate_alerts(df, max_alerts=100):
     """
     Scan the DataFrame for threshold violations and generate alert records.
     Returns a list of alert dicts, sorted by timestamp descending.
+    Now checks ALL 8 sensors including ambitemp and humidity.
     """
     alerts = []
 
     for idx, row in df.iterrows():
         for sensor_name, thresh in THRESHOLDS.items():
-            if sensor_name in ("ambitemp", "humidity"):
-                # These aren't water quality sensors, lower priority
-                continue
-
             val = row[sensor_name]
             label = thresh["label"]
             unit = thresh["unit"]
 
-            # Critical threshold check
             if thresh.get("high") is not None and val > thresh["high"]:
                 severity = classify_severity(val, thresh["high"], "above")
                 alerts.append({
@@ -70,15 +67,13 @@ def classify_severity(value, threshold, direction):
     """Classify alert severity based on how far value is from threshold."""
     if direction == "above":
         ratio = value / (threshold + 1e-9)
-        if ratio > 2.0:
-            return "CRITICAL"
-        elif ratio > 1.5:
+        if ratio > 1.5:
             return "CRITICAL"
         else:
             return "WARNING"
     else:
         ratio = threshold / (value + 1e-9)
-        if ratio > 2.0:
+        if ratio > 1.5:
             return "CRITICAL"
         else:
             return "WARNING"

@@ -2,6 +2,9 @@
 db.py — Data generation & storage layer for SCRUB Dashboard.
 Uses synthetic data generator logic (mirrors simulation/data_generator.py).
 Provides a DataFrame-based data store that simulates live streaming.
+
+UPGRADED: More hotspot zones, gradient transition zones, random spikes,
+          sensor drift, and realistic noise to make data production-quality.
 """
 
 import random
@@ -68,10 +71,13 @@ KENGERI_LAKE_BOUNDARY = [
     {"lat": 12.9183159, "lon": 77.4906387},
 ]
 
-# Predefined hotspot zones
+# ── Predefined hotspot zones (expanded — 5 zones for richer data) ────────────
 HOTSPOT_ZONES = [
-    (12.9165, 77.4885),
-    (12.9178, 77.4898),
+    {"lat": 12.9165, "lon": 77.4885, "radius": 0.0005, "severity": 1.0},   # Sewage inlet zone
+    {"lat": 12.9178, "lon": 77.4898, "radius": 0.0004, "severity": 0.85},  # Industrial runoff
+    {"lat": 12.9155, "lon": 77.4875, "radius": 0.0004, "severity": 0.7},   # Stagnant corner
+    {"lat": 12.9172, "lon": 77.4870, "radius": 0.0003, "severity": 0.6},   # Organic decay
+    {"lat": 12.9145, "lon": 77.4863, "radius": 0.0003, "severity": 0.5},   # Waste dump edge
 ]
 
 # ── Sensor thresholds ────────────────────────────────────────────────────────
@@ -157,37 +163,123 @@ def generate_grid_path(step=0.00008):
     return valid_points
 
 
-def near_hotspot(point, radius=0.0003):
-    """Check if a point is near a predefined hotspot zone."""
+def _hotspot_influence(point):
+    """
+    Compute the hotspot influence factor (0.0 = clean, 1.0 = severe).
+    Uses Gaussian falloff from each hotspot center.
+    Returns (influence, nearest_zone_severity).
+    """
+    max_influence = 0.0
     for hz in HOTSPOT_ZONES:
-        if abs(point[0] - hz[0]) < radius and abs(point[1] - hz[1]) < radius:
-            return True
-    return False
+        dist = math.sqrt((point[0] - hz["lat"]) ** 2 + (point[1] - hz["lon"]) ** 2)
+        radius = hz["radius"]
+        if dist < radius * 2.5:  # Extended influence zone
+            # Gaussian falloff: peak at center, fades to ~0 at 2.5× radius
+            influence = hz["severity"] * math.exp(-0.5 * (dist / radius) ** 2)
+            max_influence = max(max_influence, influence)
+    return max_influence
 
 
-def generate_sensor_values(point):
-    """Generate sensor readings for a given GPS point."""
-    if near_hotspot(point):
-        return {
-            "ph":        round(random.uniform(4.5, 6.0), 2),
-            "turbidity": round(random.uniform(30, 60), 2),
-            "tds":       round(random.uniform(800, 1200), 2),
-            "watertemp": round(random.uniform(32, 38), 2),
-            "ambitemp":  round(random.uniform(36, 42), 2),
-            "humidity":  round(random.uniform(85, 95), 2),
-            "gasCO":     round(random.uniform(20, 50), 2),
-            "gasCH4":    round(random.uniform(1500, 6000), 2),
-        }
-    return {
-        "ph":        round(random.uniform(6.8, 7.5), 2),
-        "turbidity": round(random.uniform(1, 5), 2),
-        "tds":       round(random.uniform(200, 400), 2),
-        "watertemp": round(random.uniform(22, 28), 2),
-        "ambitemp":  round(random.uniform(25, 33), 2),
-        "humidity":  round(random.uniform(50, 75), 2),
-        "gasCO":     round(random.uniform(1, 6), 2),
-        "gasCH4":    round(random.uniform(100, 800), 2),
+def generate_sensor_values(point, index, total_points):
+    """
+    Generate realistic sensor readings for a given GPS point.
+    Features: hotspot gradients, random spikes, temporal drift, and noise.
+    """
+    influence = _hotspot_influence(point)
+
+    # ── Base values (clean water) ────────────────────────────────────────
+    base = {
+        "ph":        7.15,
+        "turbidity": 3.0,
+        "tds":       280.0,
+        "watertemp": 25.0,
+        "ambitemp":  29.0,
+        "humidity":  62.0,
+        "gasCO":     3.5,
+        "gasCH4":    400.0,
     }
+
+    # ── Temporal drift: simulate slight sensor drift over the mission ────
+    progress = index / max(total_points - 1, 1)
+    drift = {
+        "ph":        -0.15 * progress,        # pH drifts slightly acidic
+        "turbidity":  2.0 * progress,          # turbidity increases
+        "tds":        40.0 * progress,         # TDS increases
+        "watertemp":  1.5 * math.sin(progress * math.pi),  # temp peaks mid-mission
+        "ambitemp":   2.0 * math.sin(progress * math.pi),
+        "humidity":   5.0 * progress,
+        "gasCO":      1.0 * progress,
+        "gasCH4":     80.0 * progress,
+    }
+
+    # ── Hotspot pollution overlay (gradient-based) ───────────────────────
+    pollution = {
+        "ph":        -2.5 * influence,         # pH drops near hotspots
+        "turbidity":  45.0 * influence,        # turbidity spikes
+        "tds":        700.0 * influence,        # TDS spikes
+        "watertemp":  10.0 * influence,        # warm water discharge
+        "ambitemp":   8.0 * influence,
+        "humidity":   25.0 * influence,
+        "gasCO":      35.0 * influence,        # gas emissions
+        "gasCH4":     4500.0 * influence,
+    }
+
+    # ── Noise (normal distribution) ──────────────────────────────────────
+    noise = {
+        "ph":        random.gauss(0, 0.15),
+        "turbidity": random.gauss(0, 1.5),
+        "tds":       random.gauss(0, 25),
+        "watertemp": random.gauss(0, 0.8),
+        "ambitemp":  random.gauss(0, 1.2),
+        "humidity":  random.gauss(0, 3.0),
+        "gasCO":     random.gauss(0, 0.8),
+        "gasCH4":    random.gauss(0, 50),
+    }
+
+    # ── Random spikes (~4% chance per reading) ───────────────────────────
+    spike = {}
+    for key in base:
+        spike[key] = 0.0
+
+    if random.random() < 0.04:
+        # Pick a random sensor to spike
+        spike_sensor = random.choice(list(base.keys()))
+        spike_magnitudes = {
+            "ph":       random.choice([-1.8, -1.5, 1.5, 1.8]),
+            "turbidity": random.uniform(20, 40),
+            "tds":       random.uniform(200, 500),
+            "watertemp": random.uniform(5, 10),
+            "ambitemp":  random.uniform(5, 8),
+            "humidity":  random.uniform(15, 25),
+            "gasCO":     random.uniform(8, 25),
+            "gasCH4":    random.uniform(500, 2000),
+        }
+        spike[spike_sensor] = spike_magnitudes[spike_sensor]
+
+    # ── Combine all components ───────────────────────────────────────────
+    vals = {}
+    for key in base:
+        raw = base[key] + drift[key] + pollution[key] + noise[key] + spike[key]
+        # Clamp to realistic ranges
+        if key == "ph":
+            raw = max(3.0, min(raw, 11.0))
+        elif key == "turbidity":
+            raw = max(0.5, min(raw, 80.0))
+        elif key == "tds":
+            raw = max(50, min(raw, 1500))
+        elif key == "watertemp":
+            raw = max(15, min(raw, 45))
+        elif key == "ambitemp":
+            raw = max(18, min(raw, 48))
+        elif key == "humidity":
+            raw = max(30, min(raw, 99))
+        elif key == "gasCO":
+            raw = max(0.5, min(raw, 60))
+        elif key == "gasCH4":
+            raw = max(50, min(raw, 8000))
+        vals[key] = round(raw, 2)
+
+    return vals
 
 
 def is_hotspot_reading(vals):
@@ -196,7 +288,7 @@ def is_hotspot_reading(vals):
         return True
     if vals["turbidity"] > 25:
         return True
-    if vals["tds"] > 1000:
+    if vals["tds"] > 500:
         return True
     if vals["watertemp"] > 35:
         return True
@@ -204,21 +296,23 @@ def is_hotspot_reading(vals):
         return True
     if vals["humidity"] > 90:
         return True
-    if vals["gasCO"] > 35:
+    if vals["gasCO"] > 9:
         return True
-    if vals["gasCH4"] > 5000:
+    if vals["gasCH4"] > 1000:
         return True
     return False
 
 
 def generate_full_dataset():
     """Generate the complete synthetic sensor dataset and return as DataFrame."""
+    random.seed(42)  # Reproducible for demo consistency
     grid_points = generate_grid_path()
     cur_time = datetime.now()
     records = []
+    total = len(grid_points)
 
-    for pt in grid_points:
-        vals = generate_sensor_values(pt)
+    for i, pt in enumerate(grid_points):
+        vals = generate_sensor_values(pt, i, total)
         hotspot = is_hotspot_reading(vals)
         record = {
             "timestamp": cur_time,
