@@ -184,6 +184,13 @@ st.markdown(f"""
     <div class="kpi-box"><div class="kpi-val" style="color:#ffca28;">{len(anomalies_df)}</div><div class="kpi-label">Anomalies</div></div>
 </div>""", unsafe_allow_html=True)
 
+# Checkbox must live OUTSIDE tabs to avoid double-render with st_folium
+show_coverage = st.checkbox("Show Coverage Grid", value=False, key="cov_grid")
+
+# Pre-build map before tabs
+_map = create_live_heatmap(df, centroid=centroid, show_path=True,
+                           show_coverage=show_coverage, coverage_data=coverage)
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # MAIN CONTENT TABS
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -191,13 +198,9 @@ tabs = st.tabs(["🗺️ Live Map", "📈 Sensors", "🧪 WQI Analysis", "🔬 A
 
 # ── TAB 1: LIVE MAP ──────────────────────────────────────────────────────────
 with tabs[0]:
-    show_coverage = st.checkbox("Show Coverage Grid", value=False, key="cov_grid")
-    m = create_live_heatmap(df, centroid=centroid, show_path=True,
-                            show_coverage=show_coverage, coverage_data=coverage)
-
     map_col1, map_col2 = st.columns([3, 1])
     with map_col1:
-        st_folium(m, height=520, use_container_width=True, key="main_map", returned_objects=[])
+        st_folium(_map, height=520, use_container_width=True, returned_objects=[])
     with map_col2:
         st.markdown(f"""
         <div class="glass-panel" style="margin-bottom:12px;">
